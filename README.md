@@ -1,6 +1,6 @@
 # Secure Auth Service
 
-A security-focused authentication service built with Java 17 and Spring Boot 4, featuring JWT authentication, refresh token rotation, revocable sessions, Redis rate limiting, email verification, password recovery, audit logging, and integration tests.
+A security-focused authentication service built with Java 17 and Spring Boot 4, featuring JWT authentication, refresh token rotation, revocable sessions, Redis rate limiting, email verification, password recovery, TOTP multi-factor authentication (MFA), audit logging, and integration tests.
 
 A hands-on portfolio project illustrating secure authentication patterns with PostgreSQL-backed sessions. **Not a production-ready identity provider.**
 
@@ -107,7 +107,23 @@ sequenceDiagram
     alt Invalid credentials
         Auth->>Redis: Record failed login
         Auth-->>Client: 401 (generic credentials error)
-    else Valid credentials
+    else Valid credentials, MFA enabled
+        Auth->>DB: Store hashed five-minute MFA challenge
+        Auth-->>Client: MFA required + challenge token (no session)
+        Client->>Filter: POST /auth/mfa/challenge/verify
+        Filter->>Redis: Check shared login IP budget
+        Filter->>Auth: Forward second-factor request
+        Auth->>DB: Validate challenge and TOTP or recovery code
+        alt Invalid second factor
+            Auth-->>Client: 401 INVALID_MFA
+        else Valid second factor
+            Auth->>Token: Issue new refresh-token family
+            Token->>DB: Store session and token hash
+            Token-->>Auth: Opaque refresh token + family ID
+            Auth->>JWT: Sign access JWT with sid = family ID
+            Auth-->>Client: Access token + refresh token
+        end
+    else Valid credentials, MFA disabled
         Auth->>Token: Issue new refresh-token family
         Token->>DB: Lock user; store session and token hash
         Token-->>Auth: Opaque refresh token + family ID
@@ -115,6 +131,8 @@ sequenceDiagram
         Auth-->>Client: Access token + refresh token
     end
 ```
+
+For MFA-enabled accounts, a password alone never creates a session. The client must complete the challenge with a fresh TOTP or unused recovery code before receiving tokens. See the [MFA API contracts and security design](docs/totp-mfa.md).
 
 Access JWTs expire after **15 minutes** by default; refresh tokens expire after **14 days**. A successful refresh renews the session lifetime; there is currently **no absolute session lifetime**.
 
@@ -183,6 +201,7 @@ The workflow also includes a **separate dependency-graph submission job** on `ma
 ## Technical documentation
 
 - [Session management and revocation](docs/session-management.md) · [Session policy](docs/session-policy.md)
+- [TOTP MFA and recovery codes](docs/totp-mfa.md)
 - [Email verification architecture](docs/email-verification.md) · [Security hardening](docs/security-hardening.md)
 - [Local setup, troubleshooting and functional tests](docs/local-development.md)
 - [Routing and audit corrections](docs/auth-routing-and-audit.md) · [Database migration guide](docs/database-migrations.md)
@@ -226,8 +245,8 @@ fi
 add two *new* independent secrets to `.env` without replacing the old ones:
 
 ```bash
-grep -q '^APP_MFA_ENCRYPTION_KEY=' .env || printf 'APP_MFA_ENCRYPTION_KEY=%s\\n' "$(openssl rand -hex 32)" >> .env
-grep -q '^APP_MFA_RECOVERY_PEPPER=' .env || printf 'APP_MFA_RECOVERY_PEPPER=%s\\n' "$(openssl rand -hex 32)" >> .env
+grep -q '^APP_MFA_ENCRYPTION_KEY=' .env || printf 'APP_MFA_ENCRYPTION_KEY=%s\n' "$(openssl rand -hex 32)" >> .env
+grep -q '^APP_MFA_RECOVERY_PEPPER=' .env || printf 'APP_MFA_RECOVERY_PEPPER=%s\n' "$(openssl rand -hex 32)" >> .env
 chmod 600 .env
 ```
 
@@ -433,6 +452,7 @@ JDK 23+ requires explicit activation. See
 The integration suite covers refresh rotation/reuse and concurrency, immediate
 session revocation, email verification and encrypted mail delivery, one-time password
 reset and revocation of existing sessions, Redis rate-limit atomicity, HTTP filters,
+TOTP enrollment and challenge-only login, one-time recovery codes, MFA failure limits,
 and Flyway migration safety. It runs migrations with production Hibernate validation.
 The suite does not silently skip database tests when Docker is absent.
 
@@ -443,16 +463,12 @@ for the expected HTTP responses.
 
 ## Remaining limitations
 
-- TOTP MFA, MFA recovery codes, Step-Up sessions and OAuth2/OIDC are not implemented yet.
+- Step-up authentication sessions and OAuth2/OIDC are not implemented. TOTP MFA and one-time recovery codes are implemented; see [MFA design and operational limits](docs/totp-mfa.md).
 - Existing Hibernate databases require verified, manual Flyway adoption; separate migration/runtime DB roles are not configured.
 - Access tokens are checked against PostgreSQL sessions on every authenticated request. Expired history is cleaned in bounded batches.
 - Database locks serialize session operations per user, with no custom lock timeout policy.
 - Registration normalization/concurrency behavior and broader HTTP endpoint coverage need work.
 - Deployment hardening, TLS, browser credential storage and CSRF policy require a deployment-specific review.
-
-
-
-
 
 
 ## Manage sessions
