@@ -15,3 +15,9 @@ Both Java 17 and 21 Maven verification jobs must succeed. The Required CI job ag
 Dependency snapshot submission requires Dependency Graph to be enabled in repository settings. Enable Dependabot alerts and review advisories before releases. Snapshot submission alone is not a vulnerability scan or a release security gate.
 
 See [security hardening](docs/security-hardening.md) and [engineering guide](docs/engineering-guide.md) for design limitations and deployment considerations.
+
+## Dependency maintenance
+
+Dependabot checks Maven and GitHub Actions weekly. Routine minor and patch version updates are grouped per ecosystem; major updates remain separate. Security updates are not included in these version-update groups. Review advisories promptly rather than waiting for the weekly schedule.
+
+Review release notes, compatibility and resolved transitive dependencies before merging. Require successful Java 17 and 21 verification and Required CI. Major updates and authentication-related changes require particular attention to security behavior and migration compatibility. Do not automatically merge dependency updates. A passing build is not evidence that dependencies are free of known vulnerabilities.
